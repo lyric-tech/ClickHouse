@@ -1283,9 +1283,16 @@ static MetadataFileWithInfo getLatestMetadataFileAndVersion(
             }
             else
             {
+                /// CUSTOM FORK: 25.3 resolved a tie between equal versions to the LAST file by
+                /// listing order; upstream's forward std::max_element returns the FIRST of equal
+                /// maxima. Nessie branches share one metadata/ directory and each writes its own
+                /// `<same-serial>-<uuid>.metadata.json`, so ties are routine and the choice decides
+                /// which branch's data is read. Scanning in reverse returns the last maximum while
+                /// keeping a valid strict weak ordering (`<=` would be undefined behaviour here).
+                /// See clickhouse-migration/lens-runs/VERIFY-iceberg-duplicate-numbers.md.
                 return *std::max_element(
-                    metadata_files_with_versions.begin(),
-                    metadata_files_with_versions.end(),
+                    metadata_files_with_versions.rbegin(),
+                    metadata_files_with_versions.rend(),
                     [](const ShortMetadataFileInfo & a, const ShortMetadataFileInfo & b) { return a.version < b.version; });
             }
         }();
