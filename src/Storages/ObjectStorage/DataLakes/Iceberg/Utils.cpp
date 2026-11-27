@@ -198,37 +198,38 @@ static MetadataFileWithInfo getMetadataFileAndVersion(const std::string & path)
             "Temporary metadata file '{}' should not be used for reading. It is created during commit operation and should be ignored",
             path);
     }
-    String version_str;
-    /// `vN.metadata.json` or `vN-<uuid>.metadata.json` (the latter is what
-    /// `apache/iceberg-rest-fixture` and other iceberg-java REST catalogs
-    /// write when committing a new metadata file).
-    if (file_name.starts_with('v'))
+    /// CUSTOM FORK: carried from custom_v25.3.1.2703-lts, where this function
+    /// lived in IcebergMetadata.cpp before 26.5 moved it here. A `vN` name, or
+    /// one whose version cannot be read, returns 0 instead of being parsed or
+    /// rejected, so a `N-<uuid>` file always outranks it.
+    ///
+    /// 25.3 had two such returns; the third (an absent or leading '-') covers a
+    /// throw upstream added after 25.3, and keeps the original outcome.
+    ///
+    /// Upstream expects the throw in
+    /// tests/queries/0_stateless/04061_iceberg_bad_metadata_file_name.sh and
+    /// Iceberg/tests/gtest_iceberg_metadata_file_names.cpp; both will fail here.
+    auto unversioned = [&]
     {
-        auto end_pos = file_name.find_first_of(".-");
-        if (end_pos == String::npos || end_pos <= 1)
-            throw Exception(
-                ErrorCodes::BAD_ARGUMENTS,
-                "Bad metadata file name: '{}'. Expected `vN.metadata.json` or `vN-<uuid>.metadata.json` or `N-<uuid>.metadata.json` where N is a version number",
-                file_name);
-        version_str = String(file_name.begin() + 1, file_name.begin() + end_pos);
-    }
-    /// <V>-<random-uuid>.metadata.json
+        return MetadataFileWithInfo{
+            .version = 0, .path = path, .compression_method = getCompressionMethodFromMetadataFile(path)};
+    };
+
+    String version_str;
+    /// `vN.metadata.json` or `vN-<uuid>.metadata.json`
+    if (file_name.starts_with('v'))
+        return unversioned();
+    /// `<V>-<random-uuid>.metadata.json`
     else
     {
         auto dash_pos = file_name.find_first_of('-');
         if (dash_pos == String::npos || dash_pos == 0)
-            throw Exception(
-                ErrorCodes::BAD_ARGUMENTS,
-                "Bad metadata file name: '{}'. Expected `vN.metadata.json` or `vN-<uuid>.metadata.json` or `N-<uuid>.metadata.json` where N is a version number",
-                file_name);
+            return unversioned();
         version_str = String(file_name.begin(), file_name.begin() + dash_pos);
     }
 
     if (!std::all_of(version_str.begin(), version_str.end(), isdigit))
-        throw Exception(
-            ErrorCodes::BAD_ARGUMENTS,
-            "Bad metadata file name: '{}'. Expected `vN.metadata.json`, `vN-<uuid>.metadata.json`, or `N-<uuid>.metadata.json` where N is a version number",
-            file_name);
+        return unversioned();
 
     return MetadataFileWithInfo{
         .version = parseMetadataVersion(version_str, file_name),
